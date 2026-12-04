@@ -50,6 +50,9 @@ export function createPlaywrightDockerConfig({
                 // oxlint-disable-next-line node/no-process-env -- Global setup passes the port to the workers through the environment.
                 process.env[PLAYWRIGHT_SERVER_PORT_ENV_VAR_NAME] ?? ""
               }/`,
+              // The container's own loopback is not the host's, so the browsers reach servers on the
+              // host's loopback, such as the app under test, through the connection to the server.
+              exposeNetwork: "<loopback>",
             },
           },
         }
