@@ -47,7 +47,7 @@ export function derivePlaywrightServerImage(): PlaywrightServerImage {
  */
 export async function buildPlaywrightServerImage(image: PlaywrightServerImage): Promise<void> {
   await execFile(
-    "docker",
+    "container",
     [
       "build",
       "--quiet",

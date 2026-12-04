@@ -1,6 +1,6 @@
 # @patricktree-stack/config-playwright
 
-Shared Playwright configuration that runs the browsers in a Playwright Server Docker container, so visual assertions match across host operating systems. See [Consistent visual assertions via Playwright Server in Docker](https://patricktree.me/blog/consistent-visual-assertions-via-playwright-server-in-docker) for the rationale.
+Shared Playwright configuration that runs the browsers in a Playwright Server Linux container, so visual assertions match across host operating systems. The container runs on macOS with Apple's [`container`](https://github.com/apple/container) (`brew install container`, then `container system start`), which runs each container in its own lightweight VM. See [Consistent visual assertions via Playwright Server in Docker](https://patricktree.me/blog/consistent-visual-assertions-via-playwright-server-in-docker) for the rationale.
 
 ## Usage
 
@@ -17,7 +17,7 @@ export default defineConfig({
 });
 ```
 
-The configuration sets `globalSetup` to attach the run to the Playwright Server. A package that needs its own global setup must pass both, for example as an array. Set `PWDEBUG=1` to run headed browsers on the host instead of in Docker.
+The configuration sets `globalSetup` to attach the run to the Playwright Server. A package that needs its own global setup must pass both, for example as an array. Set `PWDEBUG=1` to run headed browsers on the host instead of in the container.
 
 ## Shared Playwright Server container
 
@@ -25,15 +25,17 @@ All test runs on a machine that use the same Playwright version share one Playwr
 
 The first run on a machine builds the image `patricktree-stack/playwright-server:v<version>-<hash>` from [`playwright-server-image`](playwright-server-image/) ([derivation](#playwright-server-image)). The hash covers the image files, so changing them builds a new image. Later runs reuse the image.
 
-The container name is derived from the image tag. Docker rejects a second container with the same name, so runs that start at the same time end up with one container. The server listens on a port the operating system assigns, and each run reads it from the container logs. On Docker Desktop that port is assigned in the Linux VM, so a host process can already hold it; global setup then removes the container and starts a new one on another port.
+The container name is derived from the image tag. `container` rejects a second container with the same name, so runs that start at the same time end up with one container. The server listens on a port the operating system assigns, and each run reads it from the container logs.
 
-Test runs never stop the container. It stops itself once no client has been connected for 10 minutes, and `--rm` removes it. While a test runner process is alive, including between runs in UI mode, it sends a heartbeat every minute, so the container does not stop under an open UI. A runner that exits or crashes stops sending heartbeats.
+The container has no host networking, which `container` does not offer. It gets its own IP address on `container`'s default network, and the tests connect to the server at that address. The browsers in the container reach the pages that test runs serve on the host's `127.0.0.1` through Playwright's tunnel: the configuration sets `exposeNetwork: "<loopback>"`. The container's VM gets all host CPUs and 8 GB of memory; with 8 CPUs or 4 GB, WebKit tests in a 1034-test suite timed out.
 
-The containers carry the label `patricktree-stack.playwright-server.version=<version>`. List or remove all of them:
+Test runs never stop the container. It stops itself once no client has been connected for 10 minutes, and `--remove` removes it, which also frees its VM's memory. While a test runner process is alive, including between runs in UI mode, it sends a heartbeat every minute, so the container does not stop under an open UI. A runner that exits or crashes stops sending heartbeats.
+
+The containers carry the label `patricktree-stack.playwright-server.version=<version>`, and their names start with `patricktree-stack-playwright-server-`. List them, and stop one, which also removes it:
 
 ```sh
-docker ps --filter label=patricktree-stack.playwright-server.version
-docker rm --force $(docker ps --quiet --filter label=patricktree-stack.playwright-server.version)
+container list | grep patricktree-stack-playwright-server-
+container stop <name>
 ```
 
 Removing a container fails the test runs that are using it.
@@ -53,4 +55,4 @@ const image = derivePlaywrightServerImage();
 await buildPlaywrightServerImage(image);
 ```
 
-`derivePlaywrightServerImage` returns the Playwright version this package resolves, the image's build context, its tag and the tag of the base image the Dockerfile builds on. `buildPlaywrightServerImage` runs `docker build` with a five-minute timeout and builds the image even when it exists. Global setup uses both, so tooling that imports them keys and builds the same image the test runs use.
+`derivePlaywrightServerImage` returns the Playwright version this package resolves, the image's build context, its tag and the tag of the base image the Dockerfile builds on. `buildPlaywrightServerImage` runs `container build` with a five-minute timeout and builds the image even when it exists. Global setup uses both, so tooling that imports them keys and builds the same image the test runs use.
