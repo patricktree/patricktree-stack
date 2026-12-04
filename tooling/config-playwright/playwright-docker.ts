@@ -3,7 +3,10 @@ import type { PlaywrightTestConfig } from "@playwright/test";
 import os from "node:os";
 import path from "node:path";
 
-import { PLAYWRIGHT_SERVER_PORT_ENV_VAR_NAME } from "./playwright-server-global-setup.ts";
+import {
+  PLAYWRIGHT_SERVER_HOST_ENV_VAR_NAME,
+  PLAYWRIGHT_SERVER_PORT_ENV_VAR_NAME,
+} from "./playwright-server-global-setup.ts";
 
 const DEFAULT_MAX_WORKERS = 4;
 const PLAYWRIGHT_SERVER_GLOBAL_SETUP_PATH = path.join(
@@ -46,10 +49,16 @@ export function createPlaywrightDockerConfig({
           globalSetup: PLAYWRIGHT_SERVER_GLOBAL_SETUP_PATH,
           use: {
             connectOptions: {
-              wsEndpoint: `ws://127.0.0.1:${
-                // oxlint-disable-next-line node/no-process-env -- Global setup passes the port to the workers through the environment.
+              wsEndpoint: `ws://${
+                // oxlint-disable-next-line node/no-process-env -- Global setup passes the address to the workers through the environment.
+                process.env[PLAYWRIGHT_SERVER_HOST_ENV_VAR_NAME] ?? ""
+              }:${
+                // oxlint-disable-next-line node/no-process-env -- Global setup passes the address to the workers through the environment.
                 process.env[PLAYWRIGHT_SERVER_PORT_ENV_VAR_NAME] ?? ""
               }/`,
+              // The container has no host networking, so its browsers reach the host's loopback, where
+              // the suites serve their pages, only through Playwright's tunnel.
+              exposeNetwork: "<loopback>",
             },
           },
         }
