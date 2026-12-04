@@ -1,7 +1,6 @@
 // Playwright global setup that attaches the test run to the Playwright Server container shared by all
 // test runs on this machine that use the same Playwright version, starting the container if needed.
 import childProcess from "node:child_process";
-import net from "node:net";
 import timers from "node:timers/promises";
 import util from "node:util";
 
@@ -13,6 +12,8 @@ import {
 
 export const PLAYWRIGHT_SERVER_PORT_ENV_VAR_NAME = "PLAYWRIGHT_SERVER_PORT";
 const PLAYWRIGHT_SERVER_VERSION_LABEL = "patricktree-stack.playwright-server.version";
+// Must match the port in `serve.sh`. Docker publishes it on a free loopback port of the host.
+const CONTAINER_PORT = 3000;
 // Starting a container and connecting takes about two seconds; the margin covers a busy machine.
 const STARTUP_TIMEOUT_MS = 30_000;
 // Bounds each Docker call other than the image build, so an unresponsive Docker daemon cannot block the run.
@@ -67,20 +68,14 @@ async function ensurePlaywrightServer(): Promise<{ containerName: string; port: 
       await startContainer({ containerName, image });
 
       // The container may be stopping because it was idle; the next iteration then starts a new one.
-      const port = await readListeningPort(containerName);
+      const port = await readPublishedPort(containerName);
       if (port !== undefined) {
         await markContainerAsUsed(containerName);
 
-        if (await canConnect(port)) {
-          if (await isPlaywrightServer(port)) {
-            return { containerName, port };
-          }
-
-          // On Docker Desktop, host networking puts the server's port in the Linux VM. When a process
-          // on the host already listens on the same port (macOS rapportd, for example), connections to
-          // 127.0.0.1 reach that process instead, so no test run on this machine can use the
-          // container. Removing it makes the next iteration start one on a new port.
-          await runDocker(["rm", "--force", containerName]);
+        // Docker accepts connections on the published port before the server in the container
+        // listens, so only an answer from Playwright Server shows that the container is ready.
+        if (await isPlaywrightServer(port)) {
+          return { containerName, port };
         }
       }
     } catch (error) {
@@ -130,8 +125,8 @@ async function startContainer({
       "--init",
       "--user",
       "pwuser",
-      "--network",
-      "host",
+      "--publish",
+      `127.0.0.1::${CONTAINER_PORT}`,
       "--name",
       containerName,
       "--label",
@@ -149,8 +144,8 @@ async function startContainer({
   }
 }
 
-/** Returns undefined while the container is not running or its server has not printed its port yet. */
-async function readListeningPort(containerName: string): Promise<number | undefined> {
+/** Returns undefined while the container is not running. */
+async function readPublishedPort(containerName: string): Promise<number | undefined> {
   const { stdout: runningState } = await runDocker([
     "inspect",
     "--format",
@@ -161,9 +156,9 @@ async function readListeningPort(containerName: string): Promise<number | undefi
     return undefined;
   }
 
-  // `serve.sh` forwards the server output, including this line, to the container logs.
-  const { stdout: logs } = await runDocker(["logs", containerName]);
-  const port = /Listening on ws:\/\/0\.0\.0\.0:(?<port>\d+)/.exec(logs)?.groups?.["port"];
+  // Prints the host address of the published port, such as "127.0.0.1:55123".
+  const { stdout: published } = await runDocker(["port", containerName, `${CONTAINER_PORT}/tcp`]);
+  const port = /:(?<port>\d+)\s*$/m.exec(published)?.groups?.["port"];
   return port === undefined ? undefined : Number(port);
 }
 
@@ -174,23 +169,6 @@ async function markContainerAsUsed(containerName: string): Promise<void> {
 
 function runDocker(args: string[]): Promise<{ stdout: string; stderr: string }> {
   return execFile("docker", args, { timeout: DOCKER_COMMAND_TIMEOUT_MS });
-}
-
-function canConnect(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port, timeout: 1000 });
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("timeout", () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.once("error", () => {
-      resolve(false);
-    });
-  });
 }
 
 /** Playwright Server answers a plain HTTP request to its root with "Running". */
